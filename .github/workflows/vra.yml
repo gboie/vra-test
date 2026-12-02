@@ -59,7 +59,7 @@ jobs:
           git config user.name  "github-actions[bot]"
           git config user.email "41898699+github-actions[bot]@users.noreply.github.com"
           # Exit code 2 = some fixes need a human (draft PRs opened) — not a failure here.
-          vra remediate --open-pr || [ $? -eq 2 ]
+          vra remediate --apply --open-pr || [ $? -eq 2 ]
 
       - name: Summary
         if: always()
