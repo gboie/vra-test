@@ -18,7 +18,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  VRA_VERSION: v0.4.2
+  # Always the latest public release. To pin one, use
+  # .../releases/download/v0.5.0/vra-linux-amd64 instead.
+  VRA_URL: https://github.com/gboie/vra-plus/releases/latest/download/vra-linux-amd64
 
 jobs:
   remediate:
@@ -40,12 +42,8 @@ jobs:
           node-version: "20"
 
       - name: Install VRA+ CLI
-        env:
-          # gboie/vra is private: a token that can read its releases is needed.
-          # (Once the repo is public this can be dropped.)
-          GH_TOKEN: ${{ secrets.VRA_DOWNLOAD_TOKEN }}
         run: |
-          gh release download "$VRA_VERSION" --repo gboie/vra --pattern vra-linux-amd64 --output vra
+          curl -fsSLo vra "$VRA_URL"
           chmod +x vra && sudo mv vra /usr/local/bin/vra
           vra --version
 
