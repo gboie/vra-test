@@ -1,75 +1,73 @@
-name: VRA+ remediation
+# .github/workflows/vra.yml
+name: VRA+
 
-# Scans the repository and opens / updates fix PRs with the VRA+ CLI.
 on:
-  workflow_dispatch:          # "Run workflow" button
   schedule:
-    - cron: "0 6 * * 1"       # every Monday 06:00 UTC
+    - cron: "0 6 * * 1"            # weekly: new CVEs appear against unchanged code
   push:
-    branches: [main]          # e.g. after a VRA+ PR is merged
-
-permissions:
-  contents: write             # push the vra/* branches
-  pull-requests: write        # open / update the PRs
-  issues: write               # open / update the secrets issue
-
-concurrency:
-  group: vra-remediation      # never two runs at once
-  cancel-in-progress: false
+    branches: [main]               # e.g. after a VRA+ PR is merged
+  workflow_dispatch:
 
 env:
-  # Always the latest public release. To pin one, use
-  # .../releases/download/v0.5.0/vra-linux-amd64 instead.
   VRA_URL: https://github.com/gboie/vra-plus/releases/latest/download/vra-linux-amd64
 
 jobs:
-  remediate:
-    runs-on: ubuntu-latest
+  # ── Stage 1: scan, and publish the report ──────────────────────────
+  scan:
+    runs-on: ubuntu-latest           # has Docker: VRA+ builds and scans your images too
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-          # A personal access token (secret VRA_TOKEN) makes the PRs trigger this
-          # repo's CI; the default token works too, but its PRs don't run CI.
-          token: ${{ secrets.VRA_TOKEN || github.token }}
+      - uses: actions/checkout@v4
 
-      # Toolchains VRA+ uses to prove each fix builds and passes the tests.
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with:
-          python-version: "3.12"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: "20"
-
-      - name: Install VRA+ CLI
-        run: |
-          curl -fsSLo vra "$VRA_URL"
-          chmod +x vra && sudo mv vra /usr/local/bin/vra
-          vra --version
+      - name: Install VRA+
+        run: curl -fsSLo vra "$VRA_URL" && chmod +x vra && sudo mv vra /usr/local/bin/
 
       - name: Scan
-        run: vra scan --scanner all --severity MEDIUM --no-fail .
+        run: vra scan --no-fail .
 
-      - name: Remediate and open PRs
-        env:
-          GITHUB_TOKEN: ${{ secrets.VRA_TOKEN || github.token }}
-        run: |
-          git config user.name  "github-actions[bot]"
-          git config user.email "41898699+github-actions[bot]@users.noreply.github.com"
-          # Exit code 2 = some fixes need a human (draft PRs opened) — not a failure here.
-          vra remediate --apply --open-pr || [ $? -eq 2 ]
-
-      - name: Summary
-        if: always()
-        run: |
-          for f in vra-reports/pr-*.md vra-reports/secrets-*.md; do
-            [ -f "$f" ] && { cat "$f"; echo; } >> "$GITHUB_STEP_SUMMARY"
-          done
-          true
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
+      - name: Publish the scan report
+        uses: actions/upload-artifact@v4
         with:
-          name: vra-reports
-          path: vra-reports/
-          retention-days: 14
+          name: vra-scan-report
+          path: vra-reports/             # scan-report.json + <project>-scan-report.html
+          retention-days: 7
+
+  # ── Stage 2: fix what stage 1 found ────────────────────────────────
+  remediate:
+    needs: scan
+    runs-on: ubuntu-latest           # has Docker: VRA+ builds and scans your images too
+    permissions:
+      contents: write              # push the vra/* branches
+      pull-requests: write         # open / update the PRs
+      issues: write                # the secrets issue
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}   # exactly the commit that was scanned
+          fetch-depth: 0
+          token: ${{ secrets.VRA_TOKEN }}
+
+      # Your build toolchain, so every fix is verified by your build and tests:
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+
+      - name: Install VRA+
+        run: curl -fsSLo vra "$VRA_URL" && chmod +x vra && sudo mv vra /usr/local/bin/
+
+      - name: Get the scan report from stage 1
+        uses: actions/download-artifact@v4
+        with:
+          name: vra-scan-report
+          path: vra-reports
+
+      - name: Remediate and open the PR
+        env:
+          # A personal or app token: PRs opened with the default GITHUB_TOKEN
+          # don't trigger your CI. Needs Contents, Pull requests, Issues and
+          # Workflows: Read and write.
+          GITHUB_TOKEN: ${{ secrets.VRA_TOKEN }}
+        # Exit code 2 = some fixes need a human (draft PRs opened): not a failure.
+        run: vra remediate --apply --open-pr --report vra-reports/scan-report.json || [ $? -eq 2 ]
