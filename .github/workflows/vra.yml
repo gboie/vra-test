@@ -14,7 +14,7 @@ env:
 jobs:
   # ── Stage 1: scan, and publish the report ──────────────────────────
   scan:
-    runs-on: ubuntu-latest           # has Docker: VRA+ builds and scans your images too
+    runs-on: ubuntu-latest           # has Docker: for the image step and image fixes
     permissions:
       contents: read
     steps:
@@ -26,6 +26,19 @@ jobs:
       - name: Scan
         run: vra scan --no-fail .
 
+      # Optional: your Docker images. Build them the way your pipeline always does,
+      # then scan them in their own step (merged into the same scan report).
+      - name: Build the images
+        run: |
+          docker build -t vra-test-app:ci -f Dockerfile .
+          docker build -t vra-test-tools:ci -f Dockerfile.tools .
+
+      - name: Scan the images
+        run: >-
+          vra scan --no-fail --scanner images
+          --image vra-test-app:ci=Dockerfile
+          --image vra-test-tools:ci=Dockerfile.tools .
+
       - name: Publish the scan report
         uses: actions/upload-artifact@v4
         with:
@@ -36,7 +49,7 @@ jobs:
   # ── Stage 2: fix what stage 1 found ────────────────────────────────
   remediate:
     needs: scan
-    runs-on: ubuntu-latest           # has Docker: VRA+ builds and scans your images too
+    runs-on: ubuntu-latest           # has Docker: for the image step and image fixes
     permissions:
       contents: write              # push the vra/* branches
       pull-requests: write         # open / update the PRs
